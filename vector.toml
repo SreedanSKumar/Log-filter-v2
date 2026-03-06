@@ -1,0 +1,64 @@
+[sources.in]
+type = "file"
+# Reading the original Kaggle dataset directly
+include = ["/app/logs/cybersecurity_logs.csv"] 
+read_from = "beginning"
+
+[transforms.parse_csv]
+type = "remap"
+inputs = ["in"]
+source = '''
+  parts = parse_csv!(.message) 
+  . = {}
+  
+  # Standard mapping without line numbers
+  .timestamp = parts[0]
+  .src_ip = parts[1]
+  .dest_ip = parts[2]
+  .protocol = parts[3]
+  .action = parts[4]
+  .label = parts[5]
+  .type = parts[6]
+  .bytes = parts[7]
+  .user_agent = parts[8]
+  .path = parts[9]
+'''
+
+[transforms.identify_attacks]
+type = "remap"
+inputs = ["parse_csv"]
+source = '''
+  .attack_type = null
+  
+  .path_str = to_string(.path) ?? ""
+  .ua_str = to_string(.user_agent) ?? ""
+  
+  .full_content = .path_str + " " + .ua_str
+
+  if match(.full_content, r'(?i)(union\s+select|select\s+.*\s+from)') {
+    .attack_type = "SQL Injection (Payload)"
+  } else if match(.full_content, r'(?i)sqlmap') {
+    .attack_type = "SQL Injection (Tool)"
+  } else if match(.full_content, r'(?i)(<script>|javascript:)') {
+    .attack_type = "XSS Attack"
+  } else if match(.full_content, r'(?i)nmap') {
+    .attack_type = "Port Scanning (Nmap)"
+  } else if match(.full_content, r'(?i)(\.\./\.\./|/etc/passwd)') {
+    .attack_type = "Path Traversal"
+  } else if match(.full_content, r'(?i)(1=1|OR\s+\d+=\d+)') {
+    .attack_type = "Auth Bypass (SQLi)"
+  }
+'''
+
+[transforms.route_traffic]
+type = "route"
+inputs = ["identify_attacks"]
+route.known_attack = '!is_null(.attack_type)'
+route.unknown_suspicious = 'is_null(.attack_type)'
+
+[sinks.to_python_agent]
+type = "socket"
+inputs = ["route_traffic.unknown_suspicious"]
+address = "fast_analyzer:9000"
+mode = "tcp"
+encoding.codec = "json"

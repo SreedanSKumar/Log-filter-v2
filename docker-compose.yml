@@ -1,0 +1,30 @@
+services:
+  # Agent 1: Vector
+  vector:
+    image: timberio/vector:0.35.X-alpine
+    container_name: log_sieve_vector_v2
+    volumes:
+      - ${PWD}/vector.toml:/etc/vector/vector.toml:ro
+      - ${PWD}/logs:/app/logs:ro
+    command: --config /etc/vector/vector.toml
+    depends_on:
+      - fast_analyzer
+    networks:
+      - log_net
+
+  # Agent 2: Python (MUST BE INDENTED LIKE VECTOR)
+  fast_analyzer:
+    build: 
+      context: ./profiler
+      dockerfile: Dockerfile
+    container_name: log_sieve_fast_analyzer_v2
+    ports:
+      - "9001:9000"
+    volumes:
+      - ${PWD}/logs:/app/logs
+    networks:
+      - log_net
+
+networks:
+  log_net:
+    driver: bridge
